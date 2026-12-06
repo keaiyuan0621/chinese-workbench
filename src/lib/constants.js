@@ -42,8 +42,14 @@ export const MATERIAL_CATEGORIES = ['核心必看', '拓展阅读', '参考教�
 /** 快捷练习模板 */
 export const QUICK_TEMPLATES = [
   {
+    id: 'quick5',
+    label: '5题快速练',
+    count: 5,
+    ratio: null,
+  },
+  {
     id: 'quick10',
-    label: '10题快速练',
+    label: '10题随机练',
     count: 10,
     ratio: null, // 不限难度比例
   },

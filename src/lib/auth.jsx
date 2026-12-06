@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AuthContext } from './auth-context.js'
+import { syncPracticeDraftOwner } from './practiceDraft.js'
 import { supabase } from './supabase.js'
 
 async function loadProfile(userId) {
@@ -29,6 +30,12 @@ export function AuthProvider({ children }) {
   }, [])
 
   const userId = session?.user?.id ?? null
+  const previousUserIdRef = useRef(null)
+
+  useEffect(() => {
+    syncPracticeDraftOwner(previousUserIdRef.current, userId)
+    previousUserIdRef.current = userId
+  }, [userId])
 
   useEffect(() => {
     if (!userId) return

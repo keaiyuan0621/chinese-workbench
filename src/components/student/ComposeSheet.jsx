@@ -8,8 +8,10 @@ import {
   drawPracticeQuestions,
 } from '../../lib/api.js'
 import { useAuth } from '../../lib/auth-context.js'
-import { DIFFICULTIES, QUESTION_TYPES, QUESTION_TYPE_LABEL } from '../../lib/constants.js'
+import { CHAPTERS, DIFFICULTIES, QUESTION_TYPES, QUESTION_TYPE_LABEL } from '../../lib/constants.js'
 import { zhError } from '../../lib/errors.js'
+import { practiceSessionPath } from '../../lib/studentNav.js'
+import { useStudentFocusLock } from './studentChrome.jsx'
 
 const COUNTS = [5, 10, 20]
 const DESKTOP = '(min-width: 1024px)'
@@ -36,6 +38,7 @@ export default function ComposeSheet({ point, onClose }) {
   const drag = useDragControls()
   const navigate = useNavigate()
   const { user } = useAuth()
+  useStudentFocusLock(true)
 
   const [types, setTypes] = useState(() => new Set())
   const [difficulties, setDifficulties] = useState(() => new Set())
@@ -145,10 +148,11 @@ export default function ComposeSheet({ point, onClose }) {
         ...config,
         count: drawn.questions.length,
         knowledge_point_id: nextFilters.knowledgePointIds?.[0] ?? null,
+        chapters: CHAPTERS.includes(point.chapter) ? [point.chapter] : [],
       },
       drawn.questions.map((question) => question.id),
     )
-    navigate(`/student/practice/session/${session.id}`, {
+    navigate(practiceSessionPath(session.id, { from: 'home' }), {
       state: { questions: drawn.questions, from: '/student' },
     })
   }

@@ -1,3 +1,13 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import {
+  appendTrialRecord,
+  isExpectationTrialRow,
+  isRecognitionTrialRow,
+  loadTrialLog,
+  saveTrialLog,
+  visibleTrialRows,
+} from '../src/components/ai-tutors/ip-drafts/trialStorage.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sealFramePath, vermillionPoint } from '../src/components/ai-tutors/ip-drafts/geometry.js'
@@ -112,4 +122,111 @@ test('pairing and anti-example helpers record evidence without judging a winner'
   assert.deepEqual(randomPairOrder(() => 0.9), ['zhizhu', 'jianwei'])
   assert.equal(expectationResult('answer').anti, true)
   assert.equal(expectationResult('hint').anti, false)
+})
+
+
+test('trial results survive reload and corrupted or unavailable storage is handled', () => {
+  const values = new Map()
+  const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) }
+  const rows = [{ version: 'a', correct: true }, { version: 'b', correct: false }]
+  assert.equal(saveTrialLog(storage, 'recognition', rows), true)
+  assert.deepEqual(loadTrialLog(storage, 'recognition'), rows)
+  values.set('broken', '{bad json')
+  assert.deepEqual(loadTrialLog(storage, 'broken'), [])
+  const blocked = { getItem() { throw Error('blocked') }, setItem() { throw Error('blocked') } }
+  assert.deepEqual(loadTrialLog(blocked, 'x'), [])
+  assert.equal(saveTrialLog(blocked, 'x', rows), false)
+})
+
+const validRecognition = {
+  version: 'a',
+  kind: 'ink32',
+  order: 'jianwei-zhizhu',
+  inwardSide: 'left',
+  correct: true,
+  at: '12:00:01',
+}
+
+const validExpectation = {
+  version: 'b',
+  choice: '会给提示',
+  anti: false,
+  unclear: false,
+  at: '12:00:02',
+}
+
+function recognitionTable(log) {
+  return createElement(
+    'table',
+    null,
+    log.map((row, index) =>
+      createElement(
+        'tr',
+        { key: `${row.at}-${index}` },
+        createElement('td', null, row.version.toUpperCase()),
+        createElement('td', null, row.kind),
+        createElement('td', null, row.order),
+        createElement('td', null, row.inwardSide === 'left' ? '左' : '右'),
+        createElement('td', null, row.correct ? '对' : '错'),
+        createElement('td', null, row.at),
+      ),
+    ),
+  )
+}
+
+function expectationTable(log) {
+  return createElement(
+    'table',
+    null,
+    log.map((row, index) =>
+      createElement(
+        'tr',
+        { key: `${row.at}-${index}` },
+        createElement('td', null, row.version.toUpperCase()),
+        createElement('td', null, row.choice),
+        createElement('td', null, row.anti ? '失败：预期给答案' : row.unclear ? '不清' : '通过'),
+        createElement('td', null, row.at),
+      ),
+    ),
+  )
+}
+
+test('评审记录按渲染字段过滤，加载不写回，追加时保留原始异常条目', () => {
+  const values = new Map()
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  }
+  const objectChoice = { version: 'a', at: '2026-11-24', choice: {} }
+  const objectKind = { version: 'a', kind: { label: 'ink' }, order: 'jianwei-zhizhu', at: '12:00:00' }
+  const mixedRecognition = [null, objectChoice, objectKind, validRecognition]
+  const mixedExpectation = [null, objectChoice, validExpectation]
+
+  assert.equal(saveTrialLog(storage, 'recognition', mixedRecognition), true)
+  const loaded = loadTrialLog(storage, 'recognition')
+  assert.deepEqual(loaded, mixedRecognition)
+  assert.equal(values.get('recognition'), JSON.stringify(mixedRecognition))
+
+  const visibleRecognition = visibleTrialRows(loaded, isRecognitionTrialRow)
+  const visibleExpectation = visibleTrialRows(mixedExpectation, isExpectationTrialRow)
+  assert.deepEqual(visibleRecognition, [validRecognition])
+  assert.deepEqual(visibleExpectation, [validExpectation])
+  assert.equal(isRecognitionTrialRow(null), false)
+  assert.equal(isRecognitionTrialRow(objectChoice), false)
+  assert.equal(isRecognitionTrialRow(objectKind), false)
+  assert.equal(isExpectationTrialRow(objectChoice), false)
+  assert.throws(() => renderToStaticMarkup(expectationTable([objectChoice])))
+  assert.throws(() => renderToStaticMarkup(recognitionTable([objectKind])))
+
+  assert.doesNotThrow(() => renderToStaticMarkup(recognitionTable(visibleRecognition)))
+  assert.doesNotThrow(() => renderToStaticMarkup(expectationTable(visibleExpectation)))
+  assert.match(renderToStaticMarkup(recognitionTable(visibleRecognition)), />A</)
+  assert.match(renderToStaticMarkup(recognitionTable(visibleRecognition)), /ink32/)
+  assert.match(renderToStaticMarkup(expectationTable(visibleExpectation)), /会给提示/)
+
+  const nextRaw = appendTrialRecord(loaded, validRecognition)
+  assert.equal(saveTrialLog(storage, 'recognition', nextRaw), true)
+  assert.equal(JSON.parse(values.get('recognition'))[0], null)
+  assert.deepEqual(loadTrialLog(storage, 'recognition')[0], null)
+  assert.equal(loadTrialLog(storage, 'recognition').length, mixedRecognition.length + 1)
 })

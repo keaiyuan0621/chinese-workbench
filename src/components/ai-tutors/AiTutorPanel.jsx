@@ -24,12 +24,20 @@ function emptyThread() {
   return { messages: [], error: '', last: null }
 }
 
+function helloLines(text) {
+  const value = String(text ?? '').trim()
+  const idx = value.lastIndexOf('，')
+  if (idx < 0) return [value]
+  return [value.slice(0, idx), value.slice(idx + 1)].filter(Boolean)
+}
+
 export default function AiTutorPanel({
   question,
   studentAnswer = '',
   originalExplanation = '',
   preview = false,
   phase = 'review',
+  compact = false,
 }) {
   const enabled = isAiTutorsUiEnabled()
   const thinking = phase === 'thinking'
@@ -118,8 +126,37 @@ export default function AiTutorPanel({
   }
 
   return (
-    <section className={`ai-tutors ai-tutors--${thinking ? 'thinking' : 'review'}`} aria-label={thinking ? '知著引导' : '见微与知著'}>
+    <section
+      className={`ai-tutors ai-tutors--${thinking ? 'thinking' : 'review'}${compact ? ' ai-tutors--compact' : ''}`}
+      aria-label={thinking ? '知著引导' : '见微与知著'}
+    >
       {!open ? (
+        compact ? (
+          <div className="ai-tutors-peeks">
+            {roles.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`ai-tutors-peek ai-tutors-peek--${item.id}`}
+                aria-label={`${item.name}：${item.hello}`}
+                onClick={() => {
+                  setRole(item.id)
+                  setGesture((n) => n + 1)
+                  setOpen(true)
+                }}
+              >
+                <span className="ai-tutors-peek-hello" aria-hidden="true">
+                  {helloLines(item.hello).map((line) => (
+                    <span key={line} className="ai-tutors-peek-hello-line">
+                      {line}
+                    </span>
+                  ))}
+                </span>
+                <AiTutorMascot role={item.id} pose="sentry" />
+              </button>
+            ))}
+          </div>
+        ) : (
         <div className="ai-tutors-gates">
           {roles.map((item) => (
             <button
@@ -136,11 +173,12 @@ export default function AiTutorPanel({
               <span className="ai-tutors-entry-copy">
                 <span className="ai-tutors-entry-title">{item.name}</span>
                 <span className="ai-tutors-entry-duty block">{item.gate}</span>
-                <span className="ai-tutors-entry-note block">{item.note}</span>
+                {item.note ? <span className="ai-tutors-entry-note block">{item.note}</span> : null}
               </span>
             </button>
           ))}
         </div>
+        )
       ) : (
         <div className={`ai-tutors-card ai-tutors-card--${role}`}>
           <header className="ai-tutors-head">

@@ -17,12 +17,14 @@ import {
   fetchQuestionsByIds,
   fetchSessionAnswers,
   finishPracticeSession,
+  isAbortError,
   saveAnswer,
   updatePracticeConfig,
 } from '../../lib/api.js'
 import { fullScoreOf, gradeShortAnswer } from '../../lib/aiGrading.js'
 import { useAuth } from '../../lib/auth-context.js'
 import { zhError } from '../../lib/errors.js'
+import { practiceSessionPath, sessionOrigin, STUDENT_NAV } from '../../lib/studentNav.js'
 import {
   COMFORT,
   PRAISE,
@@ -107,23 +109,35 @@ export default function PracticeSession() {
   // 从组题弹窗进来时，题目已经放在路由 state 里，这里直接按这个顺序渲染。
   // 只有刷新、或从错题集等没有带题目进来时，才按本次练习保存的题目编号回读。
   useEffect(() => {
-    let cancelled = false
+    const controller = new AbortController()
+    const { signal } = controller
     const handed = handedQuestions(location.state)
+    const hintedIds = Array.isArray(location.state?.questionIds)
+      ? location.state.questionIds.filter(Boolean)
+      : []
     ;(async () => {
       try {
-        const s = await fetchPracticeSession(id)
+        const questionOptions = { signal, review: reviewing }
+        const [s, as, hintedQuestions] = await Promise.all([
+          fetchPracticeSession(id, signal),
+          fetchSessionAnswers(id, signal),
+          hintedIds.length ? fetchQuestionsByIds(hintedIds, questionOptions) : Promise.resolve(null),
+        ])
+        if (signal.aborted) return
         if (!s) throw new Error('not found')
         const sessionIds = s.question_ids ?? []
-        const as = await fetchSessionAnswers(s.id)
         let qs
         if (sameQuestionSet(handed, sessionIds)) {
           const byId = new Map(handed.map((q) => [q.id, q]))
           qs = sessionIds.map((qid) => byId.get(qid)).filter(Boolean)
+        } else if (sameQuestionSet(hintedQuestions, sessionIds)) {
+          const byId = new Map(hintedQuestions.map((q) => [q.id, q]))
+          qs = sessionIds.map((qid) => byId.get(qid)).filter(Boolean)
         } else {
-          const loaded = await fetchQuestionsByIds(sessionIds)
+          const loaded = await fetchQuestionsByIds(sessionIds, questionOptions)
           qs = sessionIds.map((qid) => loaded.find((q) => q?.id === qid)).filter(Boolean)
         }
-        if (cancelled) return
+        if (signal.aborted) return
         const map = {}
         for (const a of as) map[a.question_id] = a
         const firstUnanswered = qs.findIndex((q) => !map[q.id])
@@ -141,7 +155,7 @@ export default function PracticeSession() {
           }
         }
       } catch (err) {
-        if (cancelled) return
+        if (signal.aborted || isAbortError(err)) return
         setLoadError(
           /not found/.test(err?.message)
             ? '找不到这次练习，可能已被删除'
@@ -149,10 +163,8 @@ export default function PracticeSession() {
         )
       }
     })()
-    return () => {
-      cancelled = true
-    }
-  }, [id, location.key])
+    return () => controller.abort()
+  }, [id, location.key, reviewing])
 
   useEffect(() => () => {
     clearTimeout(toastTimer.current)
@@ -361,8 +373,13 @@ export default function PracticeSession() {
       setCombo(0)
       setIndex(0)
       setSubmitError('')
-      navigate(`/student/practice/session/${created.id}`, {
-        state: { questions: ordered.length === ids.length ? ordered : undefined },
+      const from = sessionOrigin(location.search, location.state)
+      navigate(practiceSessionPath(created.id, { from }), {
+        state: {
+          questions: ordered.length === ids.length ? ordered : undefined,
+          questionIds: ids,
+          from,
+        },
       })
     } catch (err) {
       setRetakeError(zhError(err, '没能开始重做，请稍后再试'))
@@ -373,15 +390,19 @@ export default function PracticeSession() {
   }
 
   function openReview() {
-    setSearchParams({ review: '1' })
+    const next = new URLSearchParams(searchParams)
+    next.set('review', '1')
+    setSearchParams(next)
   }
 
   function closeReview() {
-    if (location.state?.from === 'history') {
+    if (sessionOrigin(location.search, location.state) === 'wrong-book') {
       navigate('/student/wrong-book')
       return
     }
-    setSearchParams({}, { replace: true })
+    const next = new URLSearchParams(searchParams)
+    next.delete('review')
+    setSearchParams(next, { replace: true })
   }
 
   async function handleRetry() {
@@ -392,7 +413,11 @@ export default function PracticeSession() {
       const byId = new Map(questions.map((q) => [q.id, q]))
       const ordered = ids.map((qid) => byId.get(qid)).filter(Boolean)
       const s = await createPracticeSession(user.id, { ...session.config, retry_of: session.id }, ids)
-      navigate(`/student/practice/session/${s.id}`, { replace: true, state: { questions: ordered } })
+      const from = sessionOrigin(location.search, location.state)
+      navigate(practiceSessionPath(s.id, { from }), {
+        replace: true,
+        state: { questions: ordered, questionIds: ids, from },
+      })
       // 路由参数变化会触发重新加载，重置本地状态
       setSession(null)
       setQuestions(null)
@@ -409,17 +434,33 @@ export default function PracticeSession() {
 
   // ---------- 渲染 ----------
   if (loadError) {
+    const backTo = sessionOrigin(location.search, location.state) === 'wrong-book'
+      ? '/student/wrong-book'
+      : sessionOrigin(location.search, location.state) === 'home'
+        ? '/student'
+        : '/student/practice'
+    const backLabel = STUDENT_NAV.find((item) => item.to === backTo)?.label ?? '自由组卷'
     return (
       <div className="rounded-student bg-coral-50 text-coral-600 px-6 py-8 text-center ring-1 ring-coral-100 space-y-4">
         <p>{loadError}</p>
-        <Link to="/student/practice" className="inline-block rounded-full bg-white px-5 py-2 text-sm text-gray-700 ring-1 ring-gray-200">
-          返回自由组卷
+        <Link to={backTo} className="inline-block rounded-full bg-white px-5 py-2 text-sm text-gray-700 ring-1 ring-gray-200">
+          返回{backLabel}
         </Link>
       </div>
     )
   }
 
   if (!questions) {
+    if (reviewing) {
+      return (
+        <div className="space-y-5">
+          <h1 className="text-2xl text-ink">试卷回顾</h1>
+          <p className="text-sm text-gray-500">正在打开做过的题…</p>
+          <div className="h-24 animate-pulse rounded-student bg-white/70" />
+          <div className="h-24 animate-pulse rounded-student bg-white/70" />
+        </div>
+      )
+    }
     return (
       <div className="space-y-4">
         <div className="h-3 rounded-full bg-white/60 animate-pulse" />

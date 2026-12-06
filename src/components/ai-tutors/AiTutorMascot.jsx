@@ -43,7 +43,7 @@ export default function AiTutorMascot({
 }) {
   const key = role === 'zhizhu' ? 'zhizhu' : 'jianwei'
   const art = ART[key]
-  const hero = pose === 'hero'
+  const animated = pose === 'hero' || pose === 'sentry'
   const reduced = usePrefersReducedMotion()
   const [phase, setPhase] = useState(() => (gesture ? 'click' : 'idle'))
 
@@ -53,26 +53,27 @@ export default function AiTutorMascot({
   }, [art.click])
 
   useEffect(() => {
-    if (!hero || reduced || !gesture) {
+    if (!animated || reduced || !gesture) {
       setPhase('idle')
       return undefined
     }
     setPhase('click')
     const timer = window.setTimeout(() => setPhase('idle'), CLICK_MS)
     return () => window.clearTimeout(timer)
-  }, [gesture, hero, reduced, key])
+  }, [gesture, animated, reduced, key])
 
-  const src = !hero || reduced ? art.static : phase === 'click' ? art.click : alive ? art.idle : art.pose
+  const src = !animated || reduced ? art.static : phase === 'click' ? art.click : alive ? art.idle : art.pose
+  const poseClass = pose === 'hero' ? 'is-hero' : pose === 'sentry' ? 'is-sentry' : 'is-mark'
 
   return (
     <span
       className={[
         'ai-tutors-figure',
         `ai-tutors-figure--${key}`,
-        hero ? 'is-hero' : 'is-mark',
+        poseClass,
         alive ? 'is-alive' : '',
         busy ? 'is-busy' : '',
-        phase === 'click' && hero && !reduced ? 'is-click' : '',
+        phase === 'click' && animated && !reduced ? 'is-click' : '',
         className,
       ]
         .filter(Boolean)

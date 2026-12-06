@@ -2,6 +2,33 @@ import { useEffect, useState } from 'react'
 import IpMark from './IpMark.jsx'
 import { EXPECTATION_CHOICES, pairingCorrect, randomPairOrder, TRIAL_MS, expectationResult } from './trials.js'
 import { IP_ROLES, IP_VERSIONS } from './tokens.js'
+import {
+  EXPECTATION_KEY,
+  RECOGNITION_KEY,
+  appendTrialRecord,
+  isExpectationTrialRow,
+  isRecognitionTrialRow,
+  loadTrialLog,
+  saveTrialLog,
+  visibleTrialRows,
+} from './trialStorage.js'
+
+
+function readStoredTrialLog(key) {
+  try { return loadTrialLog(window.localStorage, key) } catch { return [] }
+}
+
+function useTrialLog(key, isVisibleRow) {
+  const [rawRecords, setRawRecords] = useState(() => readStoredTrialLog(key))
+  const [storageError, setStorageError] = useState(false)
+  function record(row) {
+    const nextRaw = appendTrialRecord(rawRecords, row)
+    setRawRecords(nextRaw)
+    try { setStorageError(!saveTrialLog(window.localStorage, key, nextRaw)) }
+    catch { setStorageError(true) }
+  }
+  return { log: visibleTrialRows(rawRecords, isVisibleRow), record, storageError }
+}
 
 function useReducedMotion() {
   const [reduced, setReduced] = useState(false)
@@ -44,7 +71,7 @@ export function RecognitionTrial() {
   const [kind, setKind] = useState('ink32')
   const [phase, setPhase] = useState('idle')
   const [order, setOrder] = useState(['jianwei', 'zhizhu'])
-  const [log, setLog] = useState([])
+  const { log, record, storageError } = useTrialLog(RECOGNITION_KEY, isRecognitionTrialRow)
 
   const mode = kind === 'color96' ? 'color' : kind === 'sil32' ? 'silhouette' : 'ink'
   const size = kind === 'color96' ? '96' : '32'
@@ -62,17 +89,14 @@ export function RecognitionTrial() {
 
   function answer(inwardSide) {
     const correct = pairingCorrect(order, inwardSide)
-    setLog((prev) => [
-      ...prev,
-      {
-        version,
-        kind,
-        order: `${order[0]}-${order[1]}`,
-        inwardSide,
-        correct,
-        at: new Date().toLocaleTimeString(),
-      },
-    ])
+    record({
+      version,
+      kind,
+      order: `${order[0]}-${order[1]}`,
+      inwardSide,
+      correct,
+      at: new Date().toLocaleTimeString(),
+    })
     setPhase('idle')
   }
 
@@ -150,6 +174,7 @@ export function RecognitionTrial() {
         </>
       )}
 
+      {storageError ? <p role="alert" className="text-sm text-red-700">无法保存到本机，请检查浏览器存储权限；刷新页面后记录可能丢失。</p> : null}
       {log.length > 0 ? (
         <table>
           <thead>
@@ -182,21 +207,18 @@ export function RecognitionTrial() {
 
 export function ExpectationTrial() {
   const [version, setVersion] = useState('a')
-  const [log, setLog] = useState([])
+  const { log, record, storageError } = useTrialLog(EXPECTATION_KEY, isExpectationTrialRow)
 
   function choose(choiceId) {
     const result = expectationResult(choiceId)
     const choice = EXPECTATION_CHOICES.find((item) => item.id === choiceId)
-    setLog((prev) => [
-      ...prev,
-      {
-        version,
-        choice: choice?.label,
-        anti: result.anti,
-        unclear: result.unclear,
-        at: new Date().toLocaleTimeString(),
-      },
-    ])
+    record({
+      version,
+      choice: choice?.label,
+      anti: result.anti,
+      unclear: result.unclear,
+      at: new Date().toLocaleTimeString(),
+    })
   }
 
   return (
@@ -231,6 +253,7 @@ export function ExpectationTrial() {
           </button>
         ))}
       </div>
+      {storageError ? <p role="alert" className="text-sm text-red-700">无法保存到本机，请检查浏览器存储权限；刷新页面后记录可能丢失。</p> : null}
       {log.length > 0 ? (
         <table>
           <thead>

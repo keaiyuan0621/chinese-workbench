@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test tests/ai-tutors.test.mjs tests/ip-drafts.test.mjs",
+    "test": "node --test tests/ai-tutors.test.mjs tests/ip-drafts.test.mjs tests/student-nav.test.mjs tests/home-tutors.test.mjs tests/student-practice-tabs.test.mjs tests/question-collection.test.mjs tests/collection-time.test.mjs tests/practice-title.test.mjs",
     "export:ip-drafts": "node scripts/export-ip-drafts.mjs"
   },
   "dependencies": {

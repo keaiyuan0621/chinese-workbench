@@ -1,6 +1,17 @@
+import { useState } from 'react'
+import { AnimatePresence } from 'framer-motion'
 import { Link, Navigate } from 'react-router-dom'
+import HomeTutorSentry from '../../components/ai-tutors/HomeTutorSentry.jsx'
+import HomeTutorSheet from '../../components/ai-tutors/HomeTutorSheet.jsx'
 import AiTutorPanel from '../../components/ai-tutors/AiTutorPanel.jsx'
 import { formatStudentAnswer } from '../../lib/practice.js'
+
+const HOME_TOPIC = {
+  chapter: '汉字',
+  chapterNo: '第二章',
+  epithet: '字形之韵',
+  points: ['形声', '会意', '象形'],
+}
 
 const SAMPLES = [
   {
@@ -33,11 +44,12 @@ const SAMPLES = [
 ]
 
 export default function AiTutorsPreview() {
+  const [homeRole, setHomeRole] = useState(null)
   if (!import.meta.env.DEV) return <Navigate to="/" replace />
 
   return (
     <div className="min-h-screen bg-paper px-4 py-8 text-ink sm:px-8">
-      <div className="mx-auto max-w-3xl space-y-6">
+      <div className="mx-auto max-w-5xl space-y-6">
         <header className="space-y-2">
           <p className="text-sm tracking-[0.2em] text-ink/50">仅开发环境可见</p>
           <h1 className="text-2xl">见微 / 知著 界面预览</h1>
@@ -51,6 +63,21 @@ export default function AiTutorsPreview() {
             </Link>
           </p>
         </header>
+
+        <section className="overflow-visible rounded-student bg-white px-4 py-5 sm:px-5">
+          <p className="text-sm font-semibold text-ink">学生首页口号入口</p>
+          <p className="mt-1 text-sm text-ink/55">口号两侧站岗。点一只打开提问层，问的是当前章节怎么入门，不是某一道题。</p>
+          <div className="home-tutors-banner mt-4">
+            <HomeTutorSentry role="jianwei" onAsk={setHomeRole} />
+            <p
+              className="book-title home-tutors-slogan text-balance text-center text-xl text-ink/70 md:text-2xl"
+              style={{ letterSpacing: '0.22em', marginRight: '-0.22em' }}
+            >
+              见微知著，追寻现代汉语之美
+            </p>
+            <HomeTutorSentry role="zhizhu" onAsk={setHomeRole} />
+          </div>
+        </section>
 
         <section className="rounded-student bg-white px-4 py-5 sm:px-5">
           <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -101,6 +128,17 @@ export default function AiTutorsPreview() {
           })}
         </ol>
       </div>
+      <AnimatePresence>
+        {homeRole && (
+          <HomeTutorSheet
+            preview
+            role={homeRole}
+            topic={HOME_TOPIC}
+            onRoleChange={setHomeRole}
+            onClose={() => setHomeRole(null)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   )
 }

@@ -42,6 +42,7 @@
   --color-lavender-400: #b196ff;
   --color-lavender-500: #9b7bff;
   --color-lavender-600: #7f5fe6;
+  --color-lavender-700: #7256cf;
 
   /* ---- 教师端 · 深蓝（导航仍可用，页面底改为宣纸） ---- */
   --color-navy-50: #eef2f9;
@@ -123,11 +124,179 @@ body {
   outline-offset: 2px;
 }
 
+.library-shelf {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.85rem;
+  min-height: 13.4rem;
+  padding: 1.2rem 0.2rem 0;
+}
+
+.library-book {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-ink);
+  filter: drop-shadow(2px 4px 0 rgb(44 44 44 / 0.04)) drop-shadow(5px 8px 7px rgb(44 44 44 / 0.06));
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.library-body {
+  display: flex;
+  height: 10.6rem;
+  align-items: stretch;
+}
+
+.library-cover {
+  position: relative;
+  display: flex;
+  width: 3rem;
+  flex-direction: column;
+  border: 0.5px solid var(--color-gold);
+  border-radius: 0.28rem 0.16rem 0.12rem 0.16rem;
+  background:
+    linear-gradient(90deg, rgb(44 44 44 / 0.08) 0 7%, transparent 18% 84%, rgb(201 176 138 / 0.35) 100%),
+    linear-gradient(180deg, #fffdf8 0%, #f6f0e4 100%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.65);
+}
+
+.library-cover::before {
+  content: '';
+  position: absolute;
+  top: 0.55rem;
+  bottom: 0.55rem;
+  right: 0.28rem;
+  width: 1px;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0 7px,
+    rgb(44 44 44 / 0.55) 7px 8px,
+    transparent 8px 13px
+  );
+}
+
+.library-slip {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0.45rem 0.72rem 0.45rem 0.35rem;
+  border: 0.5px solid var(--color-gold);
+  background: rgb(255 252 246 / 0.78);
+  padding: 0.4rem 0.05rem 0.45rem;
+}
+
+.library-book[data-volume='1'] .library-cover {
+  background:
+    linear-gradient(90deg, rgb(44 44 44 / 0.08) 0 7%, transparent 18% 84%, rgb(201 176 138 / 0.55) 100%),
+    linear-gradient(180deg, #fff7f4 0%, #f8ebe4 100%);
+}
+
+.library-book[data-volume='2'] .library-cover {
+  background:
+    linear-gradient(90deg, rgb(44 44 44 / 0.08) 0 7%, transparent 18% 84%, rgb(201 176 138 / 0.55) 100%),
+    linear-gradient(180deg, #f7fbfd 0%, #e7f0f3 100%);
+}
+
+.library-book[data-volume='3'] .library-cover {
+  background:
+    linear-gradient(90deg, rgb(44 44 44 / 0.08) 0 7%, transparent 18% 84%, rgb(201 176 138 / 0.55) 100%),
+    linear-gradient(180deg, #fbf6ea 0%, #f0e2c8 100%);
+}
+
+.library-book[aria-selected='true'] {
+  z-index: 1;
+  transform: translateY(-0.9rem);
+}
+
+.library-book[aria-selected='true'] .library-cover {
+  border-color: var(--color-gold);
+  background:
+    linear-gradient(90deg, rgb(44 44 44 / 0.07) 0 7%, transparent 18% 84%, rgb(181 68 52 / 0.22) 100%),
+    #f4d0d7;
+}
+
+.library-book.chapter-focus:focus,
+.library-book.chapter-focus:focus-visible {
+  outline: none;
+}
+
+.library-book.chapter-focus:focus-visible {
+  outline: 1.5px solid var(--color-gold);
+  outline-offset: 4px;
+}
+
+.library-spine {
+  writing-mode: vertical-rl;
+  font-size: 1.25rem;
+  line-height: 1;
+  letter-spacing: 0.32em;
+}
+
+.scroll-roller {
+  position: absolute;
+  z-index: 20;
+  top: 0.7rem;
+  bottom: 0.7rem;
+  width: 0.7rem;
+  pointer-events: none;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f8f4ec, #c9b08a 42%, #f4efe4 70%, #c9b08a);
+  box-shadow: 0 8px 18px rgb(44 44 44 / 0.08);
+}
+
+.scroll-roller-left {
+  left: -0.28rem;
+}
+
+.scroll-roller-right {
+  right: -0.28rem;
+  background: linear-gradient(270deg, #f8f4ec, #c9b08a 42%, #f4efe4 70%, #c9b08a);
+}
+
+@media (min-width: 640px) {
+  .library-body {
+    height: 11.5rem;
+  }
+
+  .library-cover {
+    width: 4.15rem;
+  }
+
+  .library-spine {
+    font-size: 1.45rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-book {
+    transition: none;
+  }
+
+  .library-book[aria-selected='true'] {
+    transform: none;
+  }
+}
+
 h1,
 .book-title {
   font-family: var(--font-serif);
   letter-spacing: 0.1em;
   font-weight: 600;
+}
+
+button.library-book {
+  font: inherit;
+  cursor: pointer;
+}
+
+.book-title.library-spine {
+  letter-spacing: 0.32em;
 }
 
 .student-nav .book-title {

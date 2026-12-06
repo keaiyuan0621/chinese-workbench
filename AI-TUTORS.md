@@ -6,7 +6,7 @@
 
 本地：服务端配置 DEEPSEEK_API_KEY 后运行 npm run dev，访问 /dev/ai-tutors 验收。此预览仅在开发环境注册；生产 Netlify Function 不接受预览头绕过登录。
 
-生产：Netlify Functions 的服务端环境必须配置 DEEPSEEK_API_KEY；绝不能使用 VITE_ 前缀保存密钥。会话校验使用 SUPABASE_URL 和 SUPABASE_ANON_KEY，也兼容已有 VITE_SUPABASE_* 环境变量。默认模型为 deepseek-flash，关闭思考模式以返回及时可见的讲解。/api/tutor 经 netlify.toml 路由到函数，保留 SPA 回退。
+生产：Netlify Functions 的服务端环境必须配置 DEEPSEEK_API_KEY；绝不能使用 VITE_ 前缀保存密钥。登录令牌由函数在本地核对签名、签发方和有效期，公钥来自项目的 JWKS 并缓存一小时，不再每次请求 Supabase 的用户接口。函数需要 SUPABASE_URL，未单独配置时回退到 VITE_SUPABASE_URL。默认模型为 deepseek-flash，关闭思考模式以返回及时可见的讲解。/api/tutor 经 netlify.toml 路由到函数，保留 SPA 回退。
 
 ## 原版恢复
 

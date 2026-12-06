@@ -1,10 +1,13 @@
 ﻿import { AnimatePresence, motion, useInView, useReducedMotion } from 'framer-motion'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import HomeTutorSentry from '../../components/ai-tutors/HomeTutorSentry.jsx'
+import HomeTutorSheet from '../../components/ai-tutors/HomeTutorSheet.jsx'
 import ComposeSheet from '../../components/student/ComposeSheet.jsx'
 import { useKnowledgeTree } from '../../hooks/useKnowledgeTree.js'
-import { useAuth } from '../../lib/auth-context.js'
+import { isAiTutorsUiEnabled } from '../../lib/aiTutors.js'
 import { CHAPTERS, QUICK_TEMPLATES } from '../../lib/constants.js'
+import { buildHomeTutorTopic } from '../../lib/homeTutorTopic.js'
 
 const CHAPTER_VERSE = {
   语音: { no: '第一章', epithet: '声韵之美', seal: '大音希声' },
@@ -17,15 +20,6 @@ const CHAPTER_VERSE = {
 const FOCUS = 'chapter-focus'
 
 const CN = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
-
-function greeting() {
-  const h = new Date().getHours()
-  if (h < 6) return '夜深了'
-  if (h < 11) return '早上好'
-  if (h < 14) return '中午好'
-  if (h < 18) return '下午好'
-  return '晚上好'
-}
 
 function chipCount(node, counts) {
   return counts[node.id] ?? 0
@@ -63,183 +57,57 @@ function orderedChapters(tree) {
   })
 }
 
-function prefersReducedMotion() {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
-function nestedScrollable(target, scroller) {
-  let node = target instanceof Element ? target : null
-  while (node && node !== scroller) {
-    if (node.matches('input, textarea, select') || node.isContentEditable) return true
-    const style = getComputedStyle(node)
-    const canScroll = /(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 1
-    if (canScroll) return true
-    node = node.parentElement
-  }
-  return false
-}
-
-/** 只在指针位于卷轴上、且还能横向移动时，把垂直滚轮换成横向位移。 */
-function useHorizontalWheel(scrollerRef, active) {
-  useEffect(() => {
-    const scroller = scrollerRef.current
-    if (!active || !scroller) return undefined
-
-    let target = scroller.scrollLeft
-    let frame = 0
-    let wheeling = false
-    let expected = null
-
-    function writeLeft(value) {
-      expected = value
-      scroller.scrollLeft = value
-    }
-
-    function tick() {
-      const diff = target - scroller.scrollLeft
-      const step = diff * 0.22
-      if (Math.abs(diff) < 1 || Math.abs(step) < 0.5) {
-        writeLeft(target)
-        wheeling = false
-        frame = 0
-        return
-      }
-      writeLeft(scroller.scrollLeft + step)
-      frame = requestAnimationFrame(tick)
-    }
-
-    function onWheel(event) {
-      if (event.ctrlKey || event.defaultPrevented) return
-      if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
-      if (nestedScrollable(event.target, scroller)) return
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientWidth : 1
-      const delta = event.deltaY * unit
-      if (!delta) return
-      const max = Math.max(0, scroller.scrollWidth - scroller.clientWidth)
-      if (max <= 1) return
-      const position = wheeling ? target : scroller.scrollLeft
-      if ((position <= 0.5 && delta < 0) || (position >= max - 0.5 && delta > 0)) return
-      const next = Math.min(max, Math.max(0, position + delta))
-      if (Math.abs(next - position) < 0.5) return
-      event.preventDefault()
-      target = next
-      wheeling = true
-      if (!frame) frame = requestAnimationFrame(tick)
-    }
-
-    function onScroll() {
-      if (expected !== null && Math.abs(scroller.scrollLeft - expected) < 1.5) return
-      cancelAnimationFrame(frame)
-      frame = 0
-      wheeling = false
-      expected = null
-      target = scroller.scrollLeft
-    }
-
-    function release() {
-      wheeling = false
-      cancelAnimationFrame(frame)
-      frame = 0
-      expected = null
-      target = scroller.scrollLeft
-    }
-
-    scroller.addEventListener('wheel', onWheel, { passive: false })
-    scroller.addEventListener('scroll', onScroll, { passive: true })
-    scroller.addEventListener('touchstart', release, { passive: true })
-    scroller.addEventListener('pointerdown', release)
-    scroller.addEventListener('chapter-jump', release)
-    return () => {
-      scroller.removeEventListener('wheel', onWheel)
-      scroller.removeEventListener('scroll', onScroll)
-      scroller.removeEventListener('touchstart', release)
-      scroller.removeEventListener('pointerdown', release)
-      scroller.removeEventListener('chapter-jump', release)
-      cancelAnimationFrame(frame)
-    }
-  }, [scrollerRef, active])
-}
-
 export default function StudentHome() {
-  const { profile } = useAuth()
   const { tree, counts, error, loading } = useKnowledgeTree()
   const [composePoint, setComposePoint] = useState(null)
+  const [tutorRole, setTutorRole] = useState(null)
   const [activeIndex, setActiveIndex] = useState(0)
-  const scrollerRef = useRef(null)
   const chapters = useMemo(() => orderedChapters(tree), [tree])
   const ready = chapters.length > 0
-  useHorizontalWheel(scrollerRef, ready)
+  const selected = ready ? Math.min(activeIndex, chapters.length - 1) : 0
+  const selectedChapter = ready ? chapters[selected] : null
+  const tutorTopic = useMemo(
+    () => buildHomeTutorTopic(selectedChapter, selectedChapter ? verseFor(selectedChapter, selected) : {}),
+    [selectedChapter, selected],
+  )
+  const showTutors = isAiTutorsUiEnabled()
 
-  useEffect(() => {
-    const scroller = scrollerRef.current
-    if (!ready || !scroller) return undefined
-    let frame = 0
-    function update() {
-      frame = 0
-      const panels = scroller.querySelectorAll('[data-chapter]')
-      const origin = scroller.getBoundingClientRect().left
-      let best = 0
-      let bestDist = Infinity
-      panels.forEach((panel, index) => {
-        const dist = Math.abs(panel.getBoundingClientRect().left - origin)
-        if (dist < bestDist) {
-          bestDist = dist
-          best = index
-        }
-      })
-      setActiveIndex((current) => (current === best ? current : best))
-    }
-    function onScroll() {
-      if (!frame) frame = requestAnimationFrame(update)
-    }
-    scroller.addEventListener('scroll', onScroll, { passive: true })
-    update()
-    return () => {
-      scroller.removeEventListener('scroll', onScroll)
-      cancelAnimationFrame(frame)
-    }
-  }, [ready, chapters])
+  function askTutor(role) {
+    setComposePoint(null)
+    setTutorRole(role)
+  }
 
-  function goTo(index) {
-    const scroller = scrollerRef.current
-    const panel = scroller?.querySelectorAll('[data-chapter]')[index]
-    if (!scroller || !panel) return
-    scroller.dispatchEvent(new Event('chapter-jump'))
-    const left = panel.getBoundingClientRect().left - scroller.getBoundingClientRect().left + scroller.scrollLeft
-    scroller.scrollTo({ left, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+  function pickPoint(point) {
+    setTutorRole(null)
+    setComposePoint(point)
   }
 
   return (
     <div className="space-y-8">
       <header className="space-y-5">
-        <div className="flex items-center justify-center gap-4 px-2">
-          <span aria-hidden="true" className="h-px w-8 bg-ink/25 sm:w-14" />
-          <p
-            className="book-title text-balance text-center text-xl text-ink/70 md:text-2xl"
-            style={{ letterSpacing: '0.22em', marginRight: '-0.22em' }}
-          >
-            见微知著，追寻现代汉语之美
-          </p>
-          <span aria-hidden="true" className="h-px w-8 bg-ink/25 sm:w-14" />
-        </div>
-        <div className="flex flex-wrap items-end justify-between gap-3 text-base text-ink/70 md:text-lg">
-          <p>
-            {greeting()}，{profile?.display_name ?? '同学'}
-            {profile?.class_name ? ` · ${profile.class_name}` : ''}
-            {profile?.student_no ? ` · 学号 ${profile.student_no}` : ''}
-          </p>
-          <div className="flex flex-wrap gap-3">
-            {QUICK_TEMPLATES.map((item) => (
-              <Link
-                key={item.id}
-                to={`/student/practice?template=${item.id}`}
-                className="inline-flex min-h-11 items-center rounded-lg border-[0.5px] border-gold bg-white/80 px-4 py-2 text-base text-ink hover:bg-peach/40"
-              >
-                {item.label}
-              </Link>
-            ))}
+        {showTutors ? (
+          <div className="home-tutors-banner">
+            <HomeTutorSentry role="jianwei" paused={Boolean(composePoint)} onAsk={askTutor} />
+            <p
+              className="book-title home-tutors-slogan text-balance text-center text-xl text-ink/70 md:text-2xl"
+              style={{ letterSpacing: '0.22em', marginRight: '-0.22em' }}
+            >
+              见微知著，追寻现代汉语之美
+            </p>
+            <HomeTutorSentry role="zhizhu" paused={Boolean(composePoint)} onAsk={askTutor} />
           </div>
-        </div>
+        ) : (
+          <div className="flex items-center justify-center gap-4 px-2">
+            <span aria-hidden="true" className="h-px w-8 bg-ink/25 sm:w-14" />
+            <p
+              className="book-title text-balance text-center text-xl text-ink/70 md:text-2xl"
+              style={{ letterSpacing: '0.22em', marginRight: '-0.22em' }}
+            >
+              见微知著，追寻现代汉语之美
+            </p>
+            <span aria-hidden="true" className="h-px w-8 bg-ink/25 sm:w-14" />
+          </div>
+        )}
       </header>
 
       <section>
@@ -250,48 +118,26 @@ export default function StudentHome() {
           </span>
         </div>
 
+        <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
+          {QUICK_TEMPLATES.map((item) => (
+            <Link
+              key={item.id}
+              to={`/student/practice?template=${item.id}`}
+              className="inline-flex min-h-11 items-center rounded-lg border-[0.5px] border-gold bg-white/80 px-4 py-2 text-base text-ink hover:bg-peach/40"
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+
         {ready && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <nav aria-label="章节导航" className="flex w-full min-w-0 gap-3 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {chapters.map((chapter, index) => {
-                const current = index === activeIndex
-                return (
-                  <button
-                    key={chapter.id}
-                    type="button"
-                    aria-current={current ? 'true' : undefined}
-                    onClick={() => goTo(index)}
-                    className={`inline-flex min-h-11 shrink-0 items-center rounded-full border-[0.5px] px-3 py-2 text-sm sm:px-4 sm:text-base ${FOCUS} ${
-                      current
-                        ? 'border-ink bg-peach text-ink'
-                        : 'border-gold bg-white/80 text-ink/70 hover:bg-peach/40'
-                    }`}
-                  >
-                    {chapter.name}
-                  </button>
-                )
-              })}
-            </nav>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => goTo(activeIndex - 1)}
-                disabled={activeIndex <= 0}
-                className={`min-h-11 rounded-lg border-[0.5px] border-gold bg-white px-4 text-base text-ink disabled:cursor-not-allowed disabled:border-ink/10 disabled:bg-white/50 disabled:text-ink/30 ${FOCUS}`}
-              >
-                上一章
-              </button>
-              <span className="min-w-20 text-center text-base text-ink">当前：{chapters[activeIndex]?.name}</span>
-              <button
-                type="button"
-                onClick={() => goTo(activeIndex + 1)}
-                disabled={activeIndex >= chapters.length - 1}
-                className={`min-h-11 rounded-lg border-[0.5px] border-gold bg-white px-4 text-base text-ink disabled:cursor-not-allowed disabled:border-ink/10 disabled:bg-white/50 disabled:text-ink/30 ${FOCUS}`}
-              >
-                下一章
-              </button>
-            </div>
-          </div>
+          <ChapterLibrary
+            chapters={chapters}
+            counts={counts}
+            activeIndex={selected}
+            onSelect={setActiveIndex}
+            onPick={pickPoint}
+          />
         )}
 
         {error && (
@@ -301,12 +147,13 @@ export default function StudentHome() {
         )}
 
         {loading && (
-          <div className="chapter-reel flex gap-6 overflow-hidden" aria-busy="true">
-            {[0, 1].map((i) => (
-              <div
-                key={i}
-                className="h-80 w-[calc(100%-4rem)] shrink-0 rounded-lg border-[0.5px] border-gold bg-white/70"
-              />
+          <div className="library-shelf" aria-busy="true">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="library-book animate-pulse">
+                <span className="library-body">
+                  <span className="library-cover bg-white/70" />
+                </span>
+              </div>
             ))}
           </div>
         )}
@@ -317,24 +164,6 @@ export default function StudentHome() {
           </div>
         )}
 
-        {ready && (
-          <div
-            ref={scrollerRef}
-            data-scroll="chapters"
-            aria-label="章节卷轴"
-            className="chapter-reel flex items-start gap-6 overflow-x-auto overscroll-x-contain pb-6"
-          >
-            {chapters.map((chapter, index) => (
-              <ChapterSheet
-                key={chapter.id}
-                chapter={chapter}
-                counts={counts}
-                index={index}
-                onPick={setComposePoint}
-              />
-            ))}
-          </div>
-        )}
       </section>
 
       <AnimatePresence>
@@ -342,6 +171,90 @@ export default function StudentHome() {
           <ComposeSheet point={composePoint} onClose={() => setComposePoint(null)} />
         )}
       </AnimatePresence>
+      <AnimatePresence>
+        {tutorRole && (
+          <HomeTutorSheet
+            role={tutorRole}
+            topic={tutorTopic}
+            onRoleChange={setTutorRole}
+            onClose={() => setTutorRole(null)}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+function ChapterLibrary({ chapters, counts, activeIndex, onSelect, onPick }) {
+  const reduce = useReducedMotion()
+  const chapter = chapters[activeIndex]
+
+  function onKeyDown(event) {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+    event.preventDefault()
+    const next =
+      event.key === 'ArrowRight'
+        ? (activeIndex + 1) % chapters.length
+        : (activeIndex - 1 + chapters.length) % chapters.length
+    onSelect(next)
+    document.getElementById(`chapter-tab-${chapters[next].id}`)?.focus()
+  }
+
+  return (
+    <div>
+      <div role="tablist" aria-label="章节书架" className="library-shelf" onKeyDown={onKeyDown}>
+        {chapters.map((item, index) => {
+          const verse = verseFor(item, index)
+          const current = index === activeIndex
+          return (
+            <button
+              key={item.id}
+              id={`chapter-tab-${item.id}`}
+              type="button"
+              role="tab"
+              aria-selected={current}
+              aria-controls={`chapter-panel-${item.id}`}
+              data-volume={index % 5}
+              onMouseEnter={() => onSelect(index)}
+              onFocus={() => onSelect(index)}
+              onClick={() => onSelect(index)}
+              className={`library-book ${FOCUS}`}
+            >
+              <span className="library-body">
+                <span className="library-cover">
+                  <span className="library-slip">
+                    <span className="text-[0.7rem] tracking-[0.16em] text-ink/50">{verse.no}</span>
+                    <span className="book-title library-spine">{item.name}</span>
+                    <span className="text-xs tracking-[0.08em] text-ink/55">{chapterTotal(item, counts)} 题</span>
+                  </span>
+                </span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="relative mt-6">
+        <span className="scroll-roller scroll-roller-left" aria-hidden="true" />
+        <motion.div
+          key={chapter.id}
+          id={`chapter-panel-${chapter.id}`}
+          role="tabpanel"
+          aria-labelledby={`chapter-tab-${chapter.id}`}
+          initial={reduce ? false : { clipPath: 'inset(0 100% 0 0 round 0.5rem)' }}
+          animate={{ clipPath: 'inset(0 0% 0 0 round 0.5rem)' }}
+          transition={{ duration: reduce ? 0 : 0.62, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <ChapterSheet chapter={chapter} counts={counts} index={activeIndex} onPick={onPick} />
+        </motion.div>
+        <motion.span
+          key={`${chapter.id}-roller`}
+          aria-hidden="true"
+          className="scroll-roller"
+          initial={reduce ? false : { left: '0.2rem' }}
+          animate={{ left: 'calc(100% - 0.95rem)' }}
+          transition={{ duration: reduce ? 0 : 0.62, ease: [0.22, 1, 0.36, 1] }}
+        />
+      </div>
     </div>
   )
 }
@@ -401,14 +314,10 @@ function ChapterSheetView({ chapter, counts, index, onPick }) {
   }
 
   return (
-    <motion.article
+    <article
       ref={sheetRef}
       data-chapter={chapter.name}
-      initial={reduce ? false : { opacity: 0, y: 10 }}
-      whileInView={reduce ? undefined : { opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 'some' }}
-      transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
-      className="relative w-[calc(100%-4rem)] shrink-0 overflow-hidden rounded-lg border-[0.5px] border-gold bg-white/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),inset_0_-28px_50px_rgba(201,176,138,0.16)]"
+      className="relative w-full overflow-hidden rounded-lg border-[0.5px] border-gold bg-white/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),inset_0_-28px_50px_rgba(201,176,138,0.16)]"
     >
       <motion.div
         data-decor="wash"
@@ -449,6 +358,7 @@ function ChapterSheetView({ chapter, counts, index, onPick }) {
                 <SectionCard
                   key={section.id}
                   section={section}
+                  chapter={chapter.name}
                   counts={counts}
                   open={section.id === openId}
                   reduce={reduce}
@@ -460,13 +370,13 @@ function ChapterSheetView({ chapter, counts, index, onPick }) {
           )}
         </div>
       </div>
-    </motion.article>
+    </article>
   )
 }
 
 const ChapterSheet = memo(ChapterSheetView)
 
-function SectionCard({ section, counts, open, reduce, onToggle, onPick }) {
+function SectionCard({ section, chapter, counts, open, reduce, onToggle, onPick }) {
   const total = sectionTotal(section, counts)
   return (
     <li data-level="2" data-open={open ? 'true' : 'false'}>
@@ -497,7 +407,7 @@ function SectionCard({ section, counts, open, reduce, onToggle, onPick }) {
             className="overflow-hidden"
           >
             <div className="px-2 pb-1 pt-3">
-              <SectionChips section={section} counts={counts} onPick={onPick} />
+              <SectionChips section={section} chapter={chapter} counts={counts} onPick={onPick} />
             </div>
           </motion.div>
         )}
@@ -521,7 +431,7 @@ function Chevron({ open }) {
   )
 }
 
-function SectionChips({ section, counts, onPick }) {
+function SectionChips({ section, chapter, counts, onPick }) {
   const own = chipCount(section, counts)
   const nested = section.children ?? []
   if (nested.length === 0 && own === 0) {
@@ -531,19 +441,19 @@ function SectionChips({ section, counts, onPick }) {
     <ul className="flex flex-wrap gap-3">
       {own > 0 && (
         <li>
-          <KnowledgeChip kp={section} counts={counts} onPick={onPick} label="综合练习" />
+          <KnowledgeChip kp={section} chapter={chapter} counts={counts} onPick={onPick} label="综合练习" />
         </li>
       )}
       {nested.map((child) => (
         <li key={child.id}>
-          <KnowledgeChip kp={child} counts={counts} onPick={onPick} />
+          <KnowledgeChip kp={child} chapter={chapter} counts={counts} onPick={onPick} />
         </li>
       ))}
     </ul>
   )
 }
 
-function KnowledgeChip({ kp, counts, onPick, label }) {
+function KnowledgeChip({ kp, chapter, counts, onPick, label }) {
   const total = chipCount(kp, counts)
   const shown = label ?? kp.name
   const sheetName = label ? `${kp.name} · ${label}` : kp.name
@@ -551,7 +461,7 @@ function KnowledgeChip({ kp, counts, onPick, label }) {
     <button
       type="button"
       data-level="3"
-      onClick={() => onPick({ id: kp.id, name: sheetName, total })}
+      onClick={() => onPick({ id: kp.id, name: sheetName, total, chapter })}
       title={`组题「${sheetName}」· ${total} 题`}
       className={`inline-flex min-h-11 items-center gap-2 rounded-full border-[0.5px] border-gold bg-white/90 px-4 py-2 text-sm text-ink hover:bg-mountain/40 md:text-base ${FOCUS}`}
     >

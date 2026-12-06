@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import RequireRole from './components/shared/RequireRole.jsx'
+import { STUDENT_PRACTICE_SESSION_PATH } from './lib/studentNav.js'
 import StudentLayout from './components/student/StudentLayout.jsx'
 import AdminOnly from './components/teacher/AdminOnly.jsx'
 import TeacherLayout from './components/teacher/TeacherLayout.jsx'
@@ -46,7 +47,7 @@ export default function App() {
       >
         <Route index element={<StudentHome />} />
         <Route path="practice" element={<StudentPractice />} />
-        <Route path="practice/session/:id" element={<PracticeSession />} />
+        <Route path={STUDENT_PRACTICE_SESSION_PATH} element={<PracticeSession />} />
         <Route path="wrong-book" element={<WrongBook />} />
         <Route path="materials" element={<Materials />} />
       </Route>

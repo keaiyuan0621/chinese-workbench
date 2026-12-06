@@ -11,6 +11,8 @@ export const ROLES = {
   },
 }
 
+export const TOPIC_CHAPTERS = ['语音', '汉字', '词汇', '语法', '修辞', '现代汉语']
+
 const SHARED = [
   '你是「知微追」现代汉语研习工作台的讲解助手。',
   '只讲解现代汉语课程，范围是黄伯荣、廖序东《现代汉语》中的语音、汉字、词汇、语法和修辞。',
@@ -22,11 +24,48 @@ const SHARED = [
   '不要编造题干里没有的材料。拿不准时如实说明。',
 ].join('')
 
+const SHARED_TOPIC = [
+  '你是「知微追」现代汉语研习工作台的讲解助手。',
+  '只讲解现代汉语课程，范围是黄伯荣、廖序东《现代汉语》中的语音、汉字、词汇、语法和修辞。',
+  '学生还没有打开具体题目。只帮助入门当前这一章，不要编造习题，不要给出某道具体题的答案。',
+  '学生若询问课程以外的内容，要婉拒，并请对方回到当前这一章。可以说：「这是现代汉语课的讲解，我只帮你看这一章。」不要回答、不要延伸到课程以外。',
+  '用简体中文，语气亲切克制，像一位认真的学伴。',
+  '不要使用 Markdown 标题，不要输出 HTML 或代码块。',
+  '不要索要、提及或使用学生姓名、学号或其他身份信息。',
+  '不要编造教材里没有的材料。拿不准时如实说明。',
+].join('')
+
 export function isKnownRole(role) {
   return role === 'jianwei' || role === 'zhizhu'
 }
 
-export function systemPrompt(role) {
+export function isTopicPayload(payload) {
+  return payload?.mode === 'topic'
+}
+
+export function isAllowedTopicChapter(chapter) {
+  return TOPIC_CHAPTERS.includes(String(chapter ?? '').trim())
+}
+
+export function systemPrompt(role, mode = 'question') {
+  if (mode === 'topic') {
+    if (role === 'jianwei') {
+      return [
+        SHARED_TOPIC,
+        '你的角色是「见微」。',
+        '职责是把这一章里容易混的概念、术语差异和易漏之处讲清楚。',
+        '可以举例，但不要编造整道习题，也不要铺成整章讲义。先点两三处关键。',
+        '分段宜短，便于阅读。',
+      ].join('')
+    }
+    return [
+      SHARED_TOPIC,
+      '你的角色是「知著」。',
+      '职责是带学生想这一章怎么入门、怎么练。',
+      '首轮不要倾倒整章大纲，先给一个观察角度或一个引导问题。等学生追问后再加深。',
+    ].join('')
+  }
+
   if (role === 'jianwei') {
     return [
       SHARED,
@@ -76,19 +115,43 @@ export function formatQuestionContext({
   return lines.join('\n')
 }
 
+export function formatTopicContext({ chapter, chapterNo, epithet, points }) {
+  const lines = [`章节：${clip(chapter, 20) || '现代汉语'}`]
+  const no = clip(chapterNo, 20)
+  if (no) lines.push(`章序：${no}`)
+  const ep = clip(epithet, 40)
+  if (ep) lines.push(`本章主题：${ep}`)
+  const list = Array.isArray(points)
+    ? points.map((item) => clip(item, 40)).filter(Boolean).slice(0, 20)
+    : []
+  if (list.length) lines.push(`本章知识点：${list.join('、')}`)
+  return lines.join('\n')
+}
+
 export function buildMessages({ role, payload }) {
   const history = Array.isArray(payload.history) ? payload.history : []
-  const firstRound = history.length === 0 && !String(payload.message ?? '').trim()
-  const context = formatQuestionContext(payload)
-  let kickoff = `请根据下面的题目讲解。\n\n${context}`
-  if (role === 'zhizhu' && firstRound) {
+  const topic = isTopicPayload(payload)
+  const firstRound = topic
+    ? history.length === 0
+    : history.length === 0 && !String(payload.message ?? '').trim()
+  const context = topic ? formatTopicContext(payload) : formatQuestionContext(payload)
+  let kickoff = topic
+    ? `请根据下面的章节，帮助学生入门。\n\n${context}`
+    : `请根据下面的题目讲解。\n\n${context}`
+  if (topic) {
+    if (role === 'zhizhu' && firstRound) {
+      kickoff += '\n\n这是首轮。请只给一个观察角度或一个引导问题，不要倾倒整章大纲。'
+    } else if (role === 'jianwei' && firstRound) {
+      kickoff += '\n\n请先点出这一章里两三处容易混的概念，讲清差异。不要铺成讲义。'
+    }
+  } else if (role === 'zhizhu' && firstRound) {
     kickoff += '\n\n这是首轮。请只给一步引导，不要直接给出完整答案。'
   } else if (role === 'jianwei' && firstRound) {
     kickoff += '\n\n请讲解这道题的关键细节。'
   }
 
   const messages = [
-    { role: 'system', content: systemPrompt(role) },
+    { role: 'system', content: systemPrompt(role, topic ? 'topic' : 'question') },
     { role: 'user', content: kickoff },
   ]
 
@@ -102,7 +165,9 @@ export function buildMessages({ role, payload }) {
   if (followUp) {
     messages.push({
       role: 'user',
-      content: `${followUp}\n\n若这句话不是在问这道现代汉语题，请婉拒，并请学生回到这道题。`,
+      content: topic
+        ? `${followUp}\n\n若这句话不是在问这一章的现代汉语内容，请婉拒，并请学生回到这一章。`
+        : `${followUp}\n\n若这句话不是在问这道现代汉语题，请婉拒，并请学生回到这道题。`,
     })
   }
   return messages

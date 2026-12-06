@@ -8,6 +8,14 @@ function unwrap({ data, error }) {
   return data
 }
 
+function signaled(query, signal) {
+  return signal ? query.abortSignal(signal) : query
+}
+
+export function isAbortError(error) {
+  return error?.name === 'AbortError' || error?.code === 20 || /abort/i.test(String(error?.message ?? ''))
+}
+
 // ---------------- 班级 ----------------
 
 export async function fetchClasses() {
@@ -84,8 +92,10 @@ export async function fetchKnowledgeTree() {
 }
 
 /** 每个知识点所属的一级章节名，例如「层次分析」→「语法」。 */
-export async function fetchChapterByKnowledgePoint() {
-  const rows = unwrap(await supabase.from('knowledge_points').select('id, name, parent_id'))
+export async function fetchChapterByKnowledgePoint(signal) {
+  const rows = unwrap(
+    await signaled(supabase.from('knowledge_points').select('id, name, parent_id'), signal),
+  )
   const byId = new Map(rows.map((row) => [row.id, row]))
   const chapterOf = {}
   for (const row of rows) {
@@ -101,11 +111,16 @@ export async function fetchChapterByKnowledgePoint() {
 }
 
 /** 分页取出全部行。默认上限是 1000，题库超过后会漏掉后面的题。 */
-async function fetchAllRows(build) {
+async function fetchAllRows(build, signal) {
   const pageSize = 1000
   const rows = []
   for (let from = 0; ; from += pageSize) {
-    const batch = unwrap(await build().order('id').range(from, from + pageSize - 1))
+    if (signal?.aborted) {
+      const error = new Error('aborted')
+      error.name = 'AbortError'
+      throw error
+    }
+    const batch = unwrap(await signaled(build().order('id').range(from, from + pageSize - 1), signal))
     rows.push(...batch)
     if (batch.length < pageSize) break
   }
@@ -262,12 +277,37 @@ export async function updateQuestion(id, patch) {
   )
 }
 
-/** 按 id 列表取完整题目，并保持传入顺序 */
-export async function fetchQuestionsByIds(ids) {
+const REVIEW_QUESTION_FIELDS = 'id, type, stem, options, answer, explanation, knowledge_point_id'
+
+async function fetchQuestionsInChunks(ids, fields, signal) {
+  const unique = [...new Set(ids.filter(Boolean))]
+  const rows = []
+  for (let index = 0; index < unique.length; index += 80) {
+    if (signal?.aborted) {
+      const error = new Error('aborted')
+      error.name = 'AbortError'
+      throw error
+    }
+    const chunk = unique.slice(index, index + 80)
+    rows.push(
+      ...unwrap(await signaled(supabase.from('questions').select(fields).in('id', chunk), signal)),
+    )
+  }
+  return rows
+}
+
+/** 按 id 列表取题目，并保持传入顺序。回顾只取题干和解析，不做整行全字段。 */
+export async function fetchQuestionsByIds(ids, { signal, review = false } = {}) {
   if (!ids?.length) return []
-  const rows = unwrap(await supabase.from('questions').select(QUESTION_FIELDS).in('id', ids))
+  const rows = await fetchQuestionsInChunks(ids, review ? REVIEW_QUESTION_FIELDS : QUESTION_FIELDS, signal)
   const map = new Map(rows.map((q) => [q.id, q]))
   return ids.map((id) => map.get(id)).filter(Boolean)
+}
+
+/** 只取题目所属知识点，用来给旧练习补章节名。 */
+export async function fetchQuestionPointIds(ids, signal) {
+  if (!ids?.length) return []
+  return fetchQuestionsInChunks(ids, 'id, knowledge_point_id', signal)
 }
 
 // ---------------- 练习 ----------------
@@ -282,23 +322,46 @@ export async function createPracticeSession(studentId, config, questionIds) {
   )
 }
 
-export async function fetchPracticeSession(id) {
+export async function fetchPracticeSession(id, signal) {
   return unwrap(
-    await supabase
-      .from('practice_sessions')
-      .select('id, student_id, config, question_ids, finished_at, created_at')
-      .eq('id', id)
-      .maybeSingle(),
+    await signaled(
+      supabase
+        .from('practice_sessions')
+        .select('id, student_id, config, question_ids, finished_at, created_at')
+        .eq('id', id)
+        .maybeSingle(),
+      signal,
+    ),
   )
 }
 
-export async function fetchSessionAnswers(sessionId) {
+export async function fetchSessionAnswers(sessionId, signal) {
   return unwrap(
-    await supabase
-      .from('answer_details')
-      .select('id, question_id, student_answer, is_correct, needs_review, ai_score, ai_feedback, final_score, created_at')
-      .eq('session_id', sessionId)
-      .order('created_at', { ascending: true }),
+    await signaled(
+      supabase
+        .from('answer_details')
+        .select('id, question_id, student_answer, is_correct, needs_review, ai_score, ai_feedback, final_score, created_at')
+        .eq('session_id', sessionId)
+        .order('created_at', { ascending: true }),
+      signal,
+    ),
+  )
+}
+
+/** 某一道题最近一次作答。点开错题时才取，不在列表里预拉全部作答。 */
+export async function fetchLatestAnswer(studentId, questionId, signal) {
+  return unwrap(
+    await signaled(
+      supabase
+        .from('answer_details')
+        .select('question_id, student_answer, is_correct, created_at')
+        .eq('student_id', studentId)
+        .eq('question_id', questionId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      signal,
+    ),
   )
 }
 
@@ -325,27 +388,31 @@ export async function updatePracticeConfig(id, config) {
   )
 }
 
-/** 学生的全部练习批次，附带题量、答对数、答错数和正确率。 */
-export async function fetchPracticeHistory(studentId) {
-  const [sessions, answers] = await Promise.all([
-    fetchAllRows(() =>
+export async function fetchPracticeSessionRows(studentId, signal) {
+  return fetchAllRows(
+    () =>
       supabase
         .from('practice_sessions')
-        .select('id, question_ids, finished_at, created_at')
+        .select('id, question_ids, config, finished_at, created_at')
         .eq('student_id', studentId),
-    ),
-    fetchAllRows(() =>
-      supabase.from('answer_details').select('session_id, is_correct').eq('student_id', studentId),
-    ),
-  ])
+    signal,
+  )
+}
 
+export async function fetchPracticeAnswerMarks(studentId, signal) {
+  return fetchAllRows(
+    () => supabase.from('answer_details').select('session_id, is_correct').eq('student_id', studentId),
+    signal,
+  )
+}
+
+export function assemblePracticeHistory(sessions, answers) {
   const bySession = new Map()
-  for (const row of answers) {
+  for (const row of answers ?? []) {
     const list = bySession.get(row.session_id) ?? []
     list.push(row)
     bySession.set(row.session_id, list)
   }
-
   return sessions
     .map((session) => {
       const rows = bySession.get(session.id) ?? []
@@ -358,11 +425,21 @@ export async function fetchPracticeHistory(studentId) {
         total,
         correct,
         wrong,
+        answered: rows.length,
         pct,
         perfect: total > 0 && wrong === 0 && correct === total,
       }
     })
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+}
+
+/** 学生的全部练习批次，附带题量、答对数、答错数和正确率。 */
+export async function fetchPracticeHistory(studentId, signal) {
+  const [sessions, answers] = await Promise.all([
+    fetchPracticeSessionRows(studentId, signal),
+    fetchPracticeAnswerMarks(studentId, signal),
+  ])
+  return assemblePracticeHistory(sessions, answers)
 }
 
 export async function finishPracticeSession(id) {
@@ -376,13 +453,16 @@ export async function finishPracticeSession(id) {
 
 // ---------------- 错题集 ----------------
 
-export async function fetchWrongBook(studentId, { since } = {}) {
+const WRONG_QUESTION_FIELDS =
+  'id, type, stem, options, answer, explanation, reference_answer, knowledge_point_id'
+
+export async function fetchWrongBook(studentId, { since, signal } = {}) {
   let query = supabase
     .from('wrong_book')
-    .select(`id, question_id, wrong_count, last_wrong_at, mastered, question:questions(${QUESTION_FIELDS})`)
+    .select(`id, question_id, wrong_count, last_wrong_at, mastered, question:questions(${WRONG_QUESTION_FIELDS})`)
     .eq('student_id', studentId)
   if (since) query = query.gte('last_wrong_at', since)
-  return unwrap(await query.order('last_wrong_at', { ascending: false }))
+  return unwrap(await signaled(query.order('last_wrong_at', { ascending: false }), signal))
 }
 
 export async function setWrongMastered(id, mastered) {

@@ -14,6 +14,9 @@ import {
   QUICK_TEMPLATES,
 } from '../../lib/constants.js'
 import { zhError } from '../../lib/errors.js'
+import { loadPracticeDraft, savePracticeDraft } from '../../lib/practiceDraft.js'
+import { chaptersOfPoints, pointChapterMap } from '../../lib/practiceTitle.js'
+import { practiceSessionPath } from '../../lib/studentNav.js'
 
 const COUNTS = [5, 10, 20]
 const TABS = ['全部', ...CHAPTERS]
@@ -46,17 +49,29 @@ function chapterGroups(chapter, counts) {
 }
 
 export default function StudentPractice() {
+  const { user } = useAuth()
+  const userId = typeof user?.id === 'string' && user.id ? user.id : ''
+  if (!userId) {
+    return (
+      <div className="rounded-student bg-white px-6 py-16 text-center shadow-sm ring-1 ring-lavender-100">
+        <p className="text-lg font-semibold text-gray-700">正在准备组卷…</p>
+      </div>
+    )
+  }
+  return <PracticeComposer key={userId} user={user} userId={userId} />
+}
+
+function PracticeComposer({ user, userId }) {
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const { user } = useAuth()
   const { tree, counts, error: treeError } = useKnowledgeTree()
 
-  const [tab, setTab] = useState('语音')
-  const [picked, setPicked] = useState(() => new Set())
-  const [advanced, setAdvanced] = useState(true)
-  const [types, setTypes] = useState(() => new Set())
-  const [difficulties, setDifficulties] = useState(() => new Set())
-  const [count, setCount] = useState(null)
+  const [tab, setTab] = useState(() => loadPracticeDraft(userId)?.tab ?? '语音')
+  const [picked, setPicked] = useState(() => new Set(loadPracticeDraft(userId)?.picked ?? []))
+  const [advanced, setAdvanced] = useState(() => loadPracticeDraft(userId)?.advanced ?? true)
+  const [types, setTypes] = useState(() => new Set(loadPracticeDraft(userId)?.types ?? []))
+  const [difficulties, setDifficulties] = useState(() => new Set(loadPracticeDraft(userId)?.difficulties ?? []))
+  const [count, setCount] = useState(() => loadPracticeDraft(userId)?.count ?? null)
   const [available, setAvailable] = useState(null)
   const [counting, setCounting] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -65,6 +80,17 @@ export default function StudentPractice() {
   const templateStarted = useRef(false)
 
   const templateParam = params.get('template')
+
+  useEffect(() => {
+    savePracticeDraft(userId, {
+      tab,
+      picked: [...picked],
+      types: [...types],
+      difficulties: [...difficulties],
+      count,
+      advanced,
+    })
+  }, [userId, tab, picked, types, difficulties, count, advanced])
 
   const filterKey = JSON.stringify({
     knowledgePointIds: [...picked].sort(),
@@ -129,6 +155,14 @@ export default function StudentPractice() {
     })
   }
 
+  function chaptersFor(config, filters) {
+    if (config.source === 'template') return []
+    const ids = filters.knowledgePointIds ?? []
+    if (!ids.length) return []
+    if (!tree) return null
+    return chaptersOfPoints(ids, pointChapterMap(tree))
+  }
+
   async function launch(filters, n, config) {
     const drawn = await drawPracticeQuestions(filters, n, config.ratio ?? null)
     if (drawn.matched !== n) {
@@ -137,12 +171,17 @@ export default function StudentPractice() {
       else setDialog({ type: 'short', matched: drawn.matched, filters, config })
       return
     }
+    const chapters = chaptersFor(config, filters)
     const session = await createPracticeSession(
       user.id,
-      { ...config, count: drawn.questions.length },
+      {
+        ...config,
+        count: drawn.questions.length,
+        ...(chapters ? { chapters } : {}),
+      },
       drawn.questions.map((question) => question.id),
     )
-    navigate(`/student/practice/session/${session.id}`, {
+    navigate(practiceSessionPath(session.id, { from: 'practice' }), {
       state: { questions: drawn.questions, from: '/student/practice' },
     })
   }
@@ -221,7 +260,7 @@ export default function StudentPractice() {
   }
 
   return (
-    <div className="space-y-6 pb-[calc(9.5rem+env(safe-area-inset-bottom))]">
+    <div className="space-y-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] max-lg:pb-[calc(9.75rem+env(safe-area-inset-bottom))]">
       <header>
         <h1 className="text-3xl text-ink">自由组卷</h1>
       </header>
@@ -246,8 +285,10 @@ export default function StudentPractice() {
                 role="tab"
                 aria-selected={on}
                 onClick={() => setTab(name)}
-                className={`inline-flex min-h-11 shrink-0 items-center rounded-full px-3 py-2 text-sm transition-colors sm:px-5 sm:text-lg ${
-                  on ? 'bg-coral-100 font-semibold text-coral-600' : 'bg-transparent font-medium text-gray-500'
+                className={`inline-flex min-h-11 shrink-0 items-center rounded-full px-3 py-2 text-sm font-semibold transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:px-5 sm:text-lg ${
+                  on
+                    ? 'bg-lavender-700 text-white ring-1 ring-lavender-700'
+                    : 'bg-white text-gray-600 ring-1 ring-gray-200 hover:bg-gray-50'
                 }`}
               >
                 {name}
@@ -315,9 +356,9 @@ export default function StudentPractice() {
       </AnimatePresence>
 
       {createPortal(
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-lavender-100 bg-white/95 px-4 pt-3 shadow-[0_-8px_24px_rgba(155,123,255,0.12)] backdrop-blur pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-          <div className="mx-auto flex max-w-7xl flex-col gap-3 sm:flex-row sm:items-center">
-            <p className="min-w-0 flex-1 text-base leading-snug text-gray-600">
+        <div className="fixed inset-x-0 z-30 border-t border-lavender-100 bg-white/95 px-4 py-3 shadow-[0_-8px_24px_rgba(155,123,255,0.12)] backdrop-blur max-lg:bottom-[calc(4.25rem+env(safe-area-inset-bottom))] lg:bottom-0 lg:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+          <div className="mx-auto flex max-w-7xl items-center gap-3">
+            <p className="min-w-0 flex-1 truncate text-sm leading-snug text-gray-600 sm:text-base">
               {picked.size === 0 ? '全部题库，匹配 ' : `已选 ${picked.size} 个知识点，匹配 `}
               <span className="relative inline-flex h-8 min-w-8 items-center overflow-hidden align-bottom">
                 <AnimatePresence mode="popLayout" initial={false}>
@@ -340,7 +381,7 @@ export default function StudentPractice() {
               onClick={() => generate()}
               disabled={starting}
               whileTap={{ scale: 0.95 }}
-              className="inline-flex h-12 w-full shrink-0 items-center justify-center rounded-full bg-mint-500 px-6 text-base font-bold text-white shadow-lg shadow-mint-100 hover:bg-mint-600 disabled:cursor-not-allowed disabled:opacity-50 sm:h-16 sm:w-auto sm:px-8 sm:text-xl"
+              className="inline-flex h-11 w-auto shrink-0 items-center justify-center rounded-full bg-mint-500 px-5 text-sm font-bold text-white shadow-lg shadow-mint-100 hover:bg-mint-600 disabled:cursor-not-allowed disabled:opacity-50 lg:h-16 lg:px-8 lg:text-xl"
             >
               {starting ? '正在生成…' : '生成专属试卷'}
             </motion.button>
@@ -463,7 +504,7 @@ function GentleDialog({ dialog, onClose, onConfirm, onPickCount }) {
         : '这些条件下面暂时没有题目，换几个知识点再试试。'
   return (
     <motion.div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 px-4 pb-28 sm:items-center sm:pb-4"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 px-4 pb-[calc(10.5rem+env(safe-area-inset-bottom))] sm:items-center sm:pb-4 lg:pb-28"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
